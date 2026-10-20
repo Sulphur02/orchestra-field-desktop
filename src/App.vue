@@ -3,8 +3,14 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { DEFAULT_SECTIONS, sampleField, pointSectionShare } from './acoustics.js'
 
 const STORAGE_KEY = 'orchestra-field-layouts-v1'
+
+// Vue reactive proxies cannot be passed directly to structuredClone().
+// All layout state is JSON-shaped data, so serialize/parse gives a safe plain-data snapshot.
+function cloneData(value) {
+  return JSON.parse(JSON.stringify(value))
+}
 const currentName = ref('布局 A · 传统扇形')
-const sections = ref(structuredClone(DEFAULT_SECTIONS))
+const sections = ref(cloneData(DEFAULT_SECTIONS))
 const savedLayouts = ref([])
 const selectedCompare = ref('')
 const activeTool = ref('layout')
@@ -25,7 +31,7 @@ let toastTimer
 
 const field = computed(() => sampleField(sections.value, { attenuation: attenuation.value }))
 const selected = computed(() => sections.value.find(s => s.id === selectedId.value) || null)
-const savedCurrent = computed(() => ({ id: 'current', name: currentName.value, sections: structuredClone(sections.value), createdAt: Date.now() }))
+const savedCurrent = computed(() => ({ id: 'current', name: currentName.value, sections: cloneData(sections.value), createdAt: Date.now() }))
 const compareTarget = computed(() => savedLayouts.value.find(l => l.id === selectedCompare.value))
 const compareField = computed(() => compareTarget.value ? sampleField(compareTarget.value.sections, { attenuation: attenuation.value }) : null)
 const selectedSectionStat = computed(() => field.value.sectionStats.find(s => s.id === selectedId.value) || null)
@@ -35,7 +41,7 @@ const maxSectionValue = computed(() => Math.max(0, ...field.value.points.map(p =
 const hoveredShares = computed(() => hoveredPoint.value ? sections.value.map(s => ({ ...s, contribution: hoveredPoint.value.perSection[s.id] || 0, share: pointSectionShare(hoveredPoint.value, s.id) })).sort((a, b) => b.contribution - a.contribution) : [])
 
 function captureState() {
-  return { name: currentName.value, sections: structuredClone(sections.value), attenuation: attenuation.value, selectedId: selectedId.value }
+  return { name: currentName.value, sections: cloneData(sections.value), attenuation: attenuation.value, selectedId: selectedId.value }
 }
 function rememberHistory() {
   undoStack.value.push(captureState())
@@ -44,7 +50,7 @@ function rememberHistory() {
 }
 function restoreState(state) {
   currentName.value = state.name
-  sections.value = structuredClone(state.sections)
+  sections.value = cloneData(state.sections)
   attenuation.value = Number(state.attenuation)
   selectedId.value = sections.value.some(s => s.id === state.selectedId) ? state.selectedId : (sections.value[0]?.id || '')
 }
@@ -87,7 +93,7 @@ function loadSaved() {
 }
 function saveLayout() {
   const name = currentName.value.trim() || `布局 ${savedLayouts.value.length + 1}`
-  const item = { id: `layout-${Date.now()}`, name, sections: structuredClone(sections.value), createdAt: Date.now(), attenuation: attenuation.value, modelVersion: '0.4.1' }
+  const item = { id: `layout-${Date.now()}`, name, sections: cloneData(sections.value), createdAt: Date.now(), attenuation: attenuation.value, modelVersion: '0.4.2' }
   savedLayouts.value.unshift(item)
   saveLayoutsToStorage()
   selectedCompare.value = item.id
@@ -95,7 +101,7 @@ function saveLayout() {
 }
 function loadLayout(layout) {
   rememberHistory()
-  sections.value = structuredClone(layout.sections)
+  sections.value = cloneData(layout.sections)
   if (Number.isFinite(Number(layout.attenuation))) attenuation.value = Number(layout.attenuation)
   currentName.value = layout.name
   selectedId.value = sections.value[0]?.id || ''
@@ -108,7 +114,7 @@ function deleteLayout(id) {
 }
 function resetLayout() {
   rememberHistory()
-  sections.value = structuredClone(DEFAULT_SECTIONS)
+  sections.value = cloneData(DEFAULT_SECTIONS)
   currentName.value = '布局 A · 传统扇形'
   selectedId.value = 'vn1'
   notify('已恢复初始布局')
@@ -116,7 +122,7 @@ function resetLayout() {
 function duplicateLayout() {
   rememberHistory()
   currentName.value = `${currentName.value} 副本`
-  sections.value = structuredClone(sections.value).map(s => ({ ...s, x: Math.min(88 - s.w, s.x + 2), y: Math.min(88 - s.h, s.y + 2) }))
+  sections.value = cloneData(sections.value).map(s => ({ ...s, x: Math.min(88 - s.w, s.x + 2), y: Math.min(88 - s.h, s.y + 2) }))
   notify('已复制并轻微错开声部，可继续拖动调整')
 }
 function startDrag(event, section) {
@@ -175,10 +181,21 @@ function stopDrag(event) {
   } catch {}
 }
 function nudgeSelected(dx, dy) {
-  if (!selected.value) return
+  const section = sections.value.find(item => item.id === selectedId.value)
+  if (!section) {
+    notify('请先选择一个声部模块')
+    return
+  }
+  const nextX = Math.max(0, Math.min(100 - Number(section.w), Number(section.x) + dx))
+  const nextY = Math.max(0, Math.min(62 - Number(section.h), Number(section.y) + dy))
+  if (nextX === Number(section.x) && nextY === Number(section.y)) {
+    notify('该声部已到达此方向的边界')
+    return
+  }
   rememberHistory()
-  selected.value.x = Math.max(0, Math.min(100 - Number(selected.value.w), Number(selected.value.x) + dx))
-  selected.value.y = Math.max(0, Math.min(62 - Number(selected.value.h), Number(selected.value.y) + dy))
+  section.x = nextX
+  section.y = nextY
+  notify(`位置已微调：X ${Math.round(section.x)}% · Y ${Math.round(section.y)}%`)
 }
 function changeEnergy(value) {
   if (selected.value) selected.value.energy = Number(value)
@@ -212,7 +229,7 @@ function pointTitle(point) {
   return `总相对贡献：${point.energy.toFixed(4)}（无量纲模型值）· 当前采样区最高值的 ${(point.normalized * 100).toFixed(1)}%`
 }
 function exportJSON() {
-  const blob = new Blob([JSON.stringify({ name: currentName.value, sections: sections.value, attenuation: attenuation.value, modelVersion: '0.4.1' }, null, 2)], { type: 'application/json' })
+  const blob = new Blob([JSON.stringify({ name: currentName.value, sections: sections.value, attenuation: attenuation.value, modelVersion: '0.4.2' }, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
