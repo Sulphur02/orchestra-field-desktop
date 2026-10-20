@@ -43,3 +43,13 @@
 .stage-focus .canvas-card{box-shadow:0 14px 45px rgba(0,0,0,.22)}
 .stage-focus .page-title-row{align-items:center}
 @media(max-width:760px){.view-controls{display:flex}.stage-focus .center-column{padding:16px 10px}.stage-focus .stage-canvas{height:58vh;min-height:360px}.view-btn{font-size:9px;padding:0 8px}}
+
+/* v0.4.1 drag reliability and accessible position nudger */
+.instrument-block{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-user-drag:none;cursor:grab}
+.instrument-block:active{cursor:grabbing}
+.position-nudger{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px;border:1px solid #2e3c47;border-radius:4px;background:#1b2631}
+.position-nudger>span{font-size:9px;color:#8c9ba5;line-height:1.6}
+.nudge-pad{display:grid;grid-template-columns:repeat(3,28px);grid-template-rows:repeat(2,25px);gap:3px;flex:none}
+.nudge-pad button{padding:0;border:1px solid #3b4b55;border-radius:4px;background:#25333e;color:#d6e4dc;font-size:14px;cursor:pointer;line-height:1}
+.nudge-pad button:hover{border-color:#8eb29d;background:#30443a}
+.nudge-pad button:active{transform:translateY(1px)}

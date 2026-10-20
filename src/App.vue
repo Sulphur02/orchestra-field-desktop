@@ -87,7 +87,7 @@ function loadSaved() {
 }
 function saveLayout() {
   const name = currentName.value.trim() || `布局 ${savedLayouts.value.length + 1}`
-  const item = { id: `layout-${Date.now()}`, name, sections: structuredClone(sections.value), createdAt: Date.now(), attenuation: attenuation.value, modelVersion: '0.4.0' }
+  const item = { id: `layout-${Date.now()}`, name, sections: structuredClone(sections.value), createdAt: Date.now(), attenuation: attenuation.value, modelVersion: '0.4.1' }
   savedLayouts.value.unshift(item)
   saveLayoutsToStorage()
   selectedCompare.value = item.id
@@ -120,26 +120,65 @@ function duplicateLayout() {
   notify('已复制并轻微错开声部，可继续拖动调整')
 }
 function startDrag(event, section) {
-  if (event.button !== 0) return
+  // Primary-button only for a mouse; touch and pen should also be draggable.
+  if (event.isPrimary === false) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+
+  // Clear any stale listeners left by an interrupted drag, then capture this pointer.
+  stopDrag()
+  const stage = stageRef.value
+  if (!stage) return
+  const rect = stage.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+
   rememberHistory()
   selectedId.value = section.id
-  const rect = stageRef.value.getBoundingClientRect()
-  drag.value = { id: section.id, startX: event.clientX, startY: event.clientY, originalX: section.x, originalY: section.y, rect }
-  window.addEventListener('pointermove', moveDrag)
-  window.addEventListener('pointerup', stopDrag, { once: true })
+  const element = event.currentTarget
+  try { element?.setPointerCapture?.(event.pointerId) } catch {}
+  drag.value = {
+    id: section.id,
+    pointerId: event.pointerId,
+    element,
+    startX: event.clientX,
+    startY: event.clientY,
+    originalX: Number(section.x),
+    originalY: Number(section.y),
+    rect,
+  }
+  window.addEventListener('pointermove', moveDrag, { passive: false })
+  window.addEventListener('pointerup', stopDrag)
+  window.addEventListener('pointercancel', stopDrag)
 }
 function moveDrag(event) {
-  if (!drag.value) return
-  const s = sections.value.find(item => item.id === drag.value.id)
+  const state = drag.value
+  if (!state) return
+  if (state.pointerId != null && event.pointerId != null && event.pointerId !== state.pointerId) return
+  event.preventDefault()
+  const s = sections.value.find(item => item.id === state.id)
   if (!s) return
-  const dx = (event.clientX - drag.value.startX) / drag.value.rect.width * 100
-  const dy = (event.clientY - drag.value.startY) / drag.value.rect.height * 100
-  s.x = Math.max(0, Math.min(100 - s.w, drag.value.originalX + dx))
-  s.y = Math.max(0, Math.min(62 - s.h, drag.value.originalY + dy))
+  const dx = (event.clientX - state.startX) / state.rect.width * 100
+  const dy = (event.clientY - state.startY) / state.rect.height * 100
+  s.x = Math.max(0, Math.min(100 - Number(s.w), state.originalX + dx))
+  s.y = Math.max(0, Math.min(62 - Number(s.h), state.originalY + dy))
 }
-function stopDrag() {
+function stopDrag(event) {
+  const state = drag.value
+  if (state && event?.pointerId != null && state.pointerId != null && event.pointerId !== state.pointerId) return
   drag.value = null
   window.removeEventListener('pointermove', moveDrag)
+  window.removeEventListener('pointerup', stopDrag)
+  window.removeEventListener('pointercancel', stopDrag)
+  try {
+    if (state?.element?.hasPointerCapture?.(state.pointerId)) state.element.releasePointerCapture(state.pointerId)
+  } catch {}
+}
+function nudgeSelected(dx, dy) {
+  if (!selected.value) return
+  rememberHistory()
+  selected.value.x = Math.max(0, Math.min(100 - Number(selected.value.w), Number(selected.value.x) + dx))
+  selected.value.y = Math.max(0, Math.min(62 - Number(selected.value.h), Number(selected.value.y) + dy))
 }
 function changeEnergy(value) {
   if (selected.value) selected.value.energy = Number(value)
@@ -173,7 +212,7 @@ function pointTitle(point) {
   return `总相对贡献：${point.energy.toFixed(4)}（无量纲模型值）· 当前采样区最高值的 ${(point.normalized * 100).toFixed(1)}%`
 }
 function exportJSON() {
-  const blob = new Blob([JSON.stringify({ name: currentName.value, sections: sections.value, attenuation: attenuation.value, modelVersion: '0.4.0' }, null, 2)], { type: 'application/json' })
+  const blob = new Blob([JSON.stringify({ name: currentName.value, sections: sections.value, attenuation: attenuation.value, modelVersion: '0.4.1' }, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -205,7 +244,7 @@ function formatDate(ts) {
   return new Date(ts).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 onMounted(() => { loadSaved(); window.addEventListener('keydown', handleGlobalKeydown) })
-onUnmounted(() => { window.removeEventListener('pointermove', moveDrag); window.removeEventListener('pointerup', stopDrag); window.removeEventListener('keydown', handleGlobalKeydown); clearTimeout(toastTimer) })
+onUnmounted(() => { window.removeEventListener('pointermove', moveDrag); window.removeEventListener('pointerup', stopDrag); window.removeEventListener('pointercancel', stopDrag); window.removeEventListener('keydown', handleGlobalKeydown); clearTimeout(toastTimer) })
 </script>
 
 <template>
@@ -267,7 +306,7 @@ onUnmounted(() => { window.removeEventListener('pointermove', moveDrag); window.
             <div v-for="section in sections" :key="section.id" class="instrument-block"
               :class="{ selected: selectedId === section.id, dragging: drag?.id === section.id }"
               :style="{ left: section.x + '%', top: section.y + '%', width: section.w + '%', height: section.h + '%' , '--section-color': section.color }"
-              @pointerdown.stop="startDrag($event, section)">
+              @pointerdown.stop="startDrag($event, section)" @lostpointercapture="stopDrag" @dragstart.prevent>
               <span class="instrument-grip">⠿</span><span class="instrument-short">{{ section.short }}</span><span class="instrument-energy">{{ Number(section.energy).toFixed(2) }}×</span>
             </div>
             <div class="stage-axis"><span>← 舞台后区</span><span>舞台前沿</span></div>
@@ -322,7 +361,14 @@ onUnmounted(() => { window.removeEventListener('pointermove', moveDrag); window.
               <input class="range" type="range" min="0.25" max="1.5" step="0.05" :value="selected.energy" @pointerdown="rememberHistory" @keydown="rememberHistory" @input="changeEnergy($event.target.value)" />
               <div class="range-labels"><span>较弱 0.25</span><span>较强 1.50</span></div>
               <div class="position-grid"><div><span>X / 横向</span><b>{{ Math.round(selected.x) }}%</b></div><div><span>Y / 纵向</span><b>{{ Math.round(selected.y) }}%</b></div></div>
-              <p class="micro-copy">权重是模型输入倍数：1.00× 为基准，0.50× 是输入权重的一半，不代表真实响度。拖动模块会改变距离关系。</p>
+              <div class="position-nudger" aria-label="微调声部位置">
+                <span>位置微调（每次 1%）</span>
+                <div class="nudge-pad">
+                  <span></span><button type="button" title="向上移动" @click="nudgeSelected(0, -1)">↑</button><span></span>
+                  <button type="button" title="向左移动" @click="nudgeSelected(-1, 0)">←</button><button type="button" title="向下移动" @click="nudgeSelected(0, 1)">↓</button><button type="button" title="向右移动" @click="nudgeSelected(1, 0)">→</button>
+                </div>
+              </div>
+              <p class="micro-copy">拖动模块可自由调整位置；如果拖拽不方便，也可以使用方向按钮微调。权重是模型输入倍数，不代表真实响度。</p>
             </template>
             <div v-else class="empty-state">请选择一个声部模块。</div>
           </div>
@@ -415,7 +461,7 @@ onUnmounted(() => { window.removeEventListener('pointermove', moveDrag); window.
       </aside>
     </main>
 
-    <footer class="global-footer"><span>ORCHESTRA FIELD <i> / </i> INTERACTIVE SOUND-FIELD STUDY</span><span>模型用于布局探索，不替代真实声学仿真或现场测量。</span><span>BUILD 0.4.0</span></footer>
+    <footer class="global-footer"><span>ORCHESTRA FIELD <i> / </i> INTERACTIVE SOUND-FIELD STUDY</span><span>模型用于布局探索，不替代真实声学仿真或现场测量。</span><span>BUILD 0.4.1</span></footer>
     <transition name="toast"><div v-if="toast" class="toast-message">{{ toast }}</div></transition>
   </div>
 </template>

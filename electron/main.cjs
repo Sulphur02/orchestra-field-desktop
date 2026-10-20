@@ -68,7 +68,7 @@ function createMenu() {
         dialog.showMessageBox(mainWindow, {
           type: 'info',
           title: 'About ORCHESTRA FIELD',
-          message: 'ORCHESTRA FIELD 0.4.0',
+          message: 'ORCHESTRA FIELD 0.4.1',
           detail: '乐团声部二维布局与简化相对声能探索工具。模型不替代真实声学仿真或现场测量。',
         })
       } }],
