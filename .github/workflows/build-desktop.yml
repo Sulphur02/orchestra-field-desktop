@@ -48,15 +48,13 @@ jobs:
           path: .
       - name: Install dependencies
         run: npm ci
-      - name: Package macOS DMG and ZIP
+      - name: Package Apple Silicon DMG only
         run: npm run dist:mac
       - name: Upload macOS packages
         uses: actions/upload-artifact@v4
         with:
-          name: ORCHESTRA-FIELD-macOS
-          path: |
-            release/*.dmg
-            release/*.zip
+          name: ORCHESTRA-FIELD-macOS-Apple-Silicon-DMG
+          path: release/*-mac-arm64.dmg
           if-no-files-found: error
           retention-days: 90
 
